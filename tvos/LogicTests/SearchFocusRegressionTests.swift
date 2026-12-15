@@ -57,9 +57,7 @@ struct SearchFocusRegressionTests {
         let code = Self.stripComments(body)
         #expect(
             !code.contains("rootView"),
-            "updateUIViewController 里又出现了 rootView 赋值：SwiftUI 每次状态变化都会调它，"
-                + "等于在系统键盘下方反复重建焦点树，会让遥控器无法移动光标/删字。"
-                + "结果视图持有 @ObservedObject model，本来就自己收更新，只建一次即可。"
+            "updateUIViewController 里又出现了 rootView 赋值：SwiftUI 每次状态变化都会调它，等于在系统键盘下方反复重建焦点树"
         )
     }
 
