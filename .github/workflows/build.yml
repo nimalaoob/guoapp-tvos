@@ -74,13 +74,13 @@ jobs:
         run: |
           set -euo pipefail
           case "$EDITIONS" in
-            both) json='[{"edition":"hongguojian","arguments":""},{"edition":"zhenguojian","arguments":"--all-sources"}]' ;;
-            hongguojian) json='[{"edition":"hongguojian","arguments":""}]' ;;
-            zhenguojian) json='[{"edition":"zhenguojian","arguments":"--all-sources"}]' ;;
+            both) json='{"include":[{"edition":"hongguojian","arguments":""},{"edition":"zhenguojian","arguments":"--all-sources"}]}' ;;
+            hongguojian) json='{"include":[{"edition":"hongguojian","arguments":""}]}' ;;
+            zhenguojian) json='{"include":[{"edition":"zhenguojian","arguments":"--all-sources"}]}' ;;
             *) echo "未知的 editions：$EDITIONS" >&2; exit 1 ;;
           esac
           echo "matrix=$json" >> "$GITHUB_OUTPUT"
-          echo "test_edition=$(echo "$json" | python3 -c 'import json,sys; print(json.load(sys.stdin)[0]["edition"])')" >> "$GITHUB_OUTPUT"
+          echo "test_edition=$(echo "$json" | python3 -c 'import json,sys; print(json.load(sys.stdin)["include"][0]["edition"])')" >> "$GITHUB_OUTPUT"
           echo "构建矩阵：$json"
 
   checks:
