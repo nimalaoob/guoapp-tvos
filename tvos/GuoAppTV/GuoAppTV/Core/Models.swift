@@ -36,6 +36,11 @@ struct Drama: Identifiable, Hashable, Codable {
     var releaseStatus: String
     /// 评分（核心的 metadata 补全；旧版存下的剧没有这个字段，可选）。
     var score: String?
+    /// 红果「同一部剧不同季」的权威关联键（详情接口的 related_album_id，
+    /// 搜索卡片的长按元数据里也有同一个值）。单部剧为空。
+    /// 系列归组靠它，因为同一系列的剧名会漂移（见 SeriesTitle 的注释）。
+    /// 可选：旧版存下的缓存里没有这个字段，解码不能因此失败。
+    var albumId: String?
 
     var releaseLabel: String {
         switch releaseStatus {
@@ -63,6 +68,8 @@ struct Drama: Identifiable, Hashable, Codable {
         releaseStatus = stringValue(dict, "releaseStatus")
         let scoreText = stringValue(dict, "score")
         score = scoreText.isEmpty ? nil : scoreText
+        let albumText = stringValue(dict, "albumId")
+        albumId = albumText.isEmpty ? nil : albumText
     }
 
     /// 发给 Go 核心的 drama 结构，与 Dart 侧 Drama.toJson 对齐。
@@ -84,6 +91,7 @@ struct Drama: Identifiable, Hashable, Codable {
             "tags": tags,
             "releaseStatus": releaseStatus,
         ]
+        if let albumId, !albumId.isEmpty { json["albumId"] = albumId }
         if let vip { json["vip"] = vip }
         if let score { json["score"] = score }
         return json

@@ -155,21 +155,47 @@ private struct PendingSeries {
 enum SeriesGrouping {
     /// 按系列归组，顺序沿用各项（系列取其最早出现的一部）首次出现的位置；只归同一站源的剧。
     /// 无后缀的标题若与某系列剧名一致，视为该系列第 1 部。
+    ///
+    /// `album` 是数据源的权威系列键（红果的 related_album_id）。给了它就走 album 归组，
+    /// 因为同一系列的剧名会漂移：实测《空间囤货！末世求生》五季共享一个 album，
+    /// 但剧名分成三种 base（第 1 季无后缀、第 5 季少了「我有四合院」），
+    /// 只按剧名永远拼不成 1–5 季。album 为空的剧退回剧名判据。
     static func group<Item>(
         _ items: [Item],
         title: (Item) -> String,
-        source: (Item) -> String
+        source: (Item) -> String,
+        album: (Item) -> String? = { _ in nil }
     ) -> [SeriesEntry<Item>] {
         var groups: [String: PendingSeries] = [:]
-        // 1. 带「第 N 部 / 季」后缀的标题建组。
+        // 0. 有 album 的剧：按 album 建组（这才是真正的系列键）。
+        var albumKeys: [Int: String] = [:]
         for (index, item) in items.enumerated() {
+            guard let id = album(item)?.trimmingCharacters(in: .whitespacesAndNewlines), !id.isEmpty else { continue }
+            let key = source(item) + "|album:" + id
+            let parsed = SeriesTitle.parse(title(item))
+            if groups[key] == nil {
+                groups[key] = PendingSeries(
+                    base: parsed?.base ?? title(item),
+                    unit: parsed?.unit ?? "季",
+                    members: []
+                )
+            }
+            // 季号：标题里的优先；没有后缀的当第 1 季（同旧行为）；
+            // 都没有就不猜——宁可当作同一部的重复，也不造假季号。
+            let part = parsed?.part ?? 1
+            groups[key]?.members.append((part, index, parsed == nil))
+            albumKeys[index] = key
+        }
+        // 1. 带「第 N 部 / 季」后缀的标题建组（没有 album 的才走这里）。
+        for (index, item) in items.enumerated() where albumKeys[index] == nil {
             guard let parsed = SeriesTitle.parse(title(item)) else { continue }
             let key = source(item) + "|" + parsed.key
             groups[key, default: PendingSeries(base: parsed.base, unit: parsed.unit, members: [])]
                 .members.append((parsed.part, index, false))
         }
         // 2. 无后缀、剧名与某组一致的标题算第 1 部（优先「部」）。
-        for (index, item) in items.enumerated() where SeriesTitle.parse(title(item)) == nil {
+        for (index, item) in items.enumerated()
+        where albumKeys[index] == nil && SeriesTitle.parse(title(item)) == nil {
             let normalized = SeriesTitle.normalize(title(item))
             for unit in ["部", "季"] {
                 let key = source(item) + "|" + normalized + ":" + unit

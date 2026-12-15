@@ -114,7 +114,7 @@ final class SearchModel: ObservableObject {
             results = result.items
             searchedQuery = key
             // 归组出的系列存进 SeriesLookup，进详情页时「本系列」直接命中、不再搜索。
-            for case .series(let group) in SeriesGrouping.group(result.items, title: \.title, source: \.source) {
+            for case .series(let group) in SeriesGrouping.group(result.items, title: \.title, source: \.source, album: \.albumId) {
                 await SeriesLookup.shared.remember(group)
             }
         } catch is CancellationError {

@@ -1,25 +1,34 @@
 diff --git a/native/core/app_runtime.go b/native/core/app_runtime.go
-index e3ae003..f7ce1ca 100644
+index d8f63d8..03f5e45 100644
 --- a/native/core/app_runtime.go
 +++ b/native/core/app_runtime.go
-@@ -99,6 +99,7 @@ type nativeDrama struct {
+@@ -106,9 +106,15 @@ type nativeDrama struct {
  	Tags           []string `json:"tags,omitempty"`
  	ReleaseStatus  string   `json:"releaseStatus,omitempty"`
  	Badge          string   `json:"badge,omitempty"`
 +	Producer       string   `json:"producer,omitempty"`
++	// AlbumID 透出给 tvOS：系列归组用它，不再只靠剧名。
++	AlbumID        string   `json:"albumId,omitempty"`
  }
  
  type nativeInput struct {
-@@ -238,7 +239,7 @@ func nativeNormalize(drama Drama) nativeDrama {
++	// Albums 让搜索顺带补齐系列键（详情页查同系列各季时用）。
++	// 搜索页不传，避免每次搜索多花 5~8 秒。
++	Albums bool `json:"albums,omitempty"`
+ 	SystemProxy     nativeSystemProxy       `json:"systemProxy"`
+ 	Settings        nativeResourceSettings  `json:"settings"`
+ 	JobIDs          []string                `json:"jobIds"`
+@@ -246,7 +252,8 @@ func nativeNormalize(drama Drama) nativeDrama {
  		Description: firstNonEmpty(drama.Desc, drama.Intro), Cover: cover, Episodes: episodes,
  		Category: nativeDramaCategory(drama), VIP: drama.VIP,
  		Heat: drama.Heat, Views: drama.Views, OnlineDate: providerReleaseDate(drama.OnlineDate), Score: nativeDramaScore(drama.Score),
 -		Tags: append([]string(nil), drama.Tags...), ReleaseStatus: drama.ReleaseStatus, Badge: drama.Badge}
-+		Tags: append([]string(nil), drama.Tags...), ReleaseStatus: drama.ReleaseStatus, Badge: drama.Badge, Producer: drama.Producer}
++		Tags: append([]string(nil), drama.Tags...), ReleaseStatus: drama.ReleaseStatus, Badge: drama.Badge, Producer: drama.Producer,
++		AlbumID: drama.AlbumID}
  }
  
  func nativeDramaScore(score string) string {
-@@ -411,6 +412,10 @@ func nativeDispatch(input nativeInput) (any, error) {
+@@ -419,6 +426,10 @@ func nativeDispatch(input nativeInput) (any, error) {
  		return map[string]any{"items": boards}, nil
  	case "rankings":
  		return engine.nativeRanking(ctx, input)
@@ -30,3 +39,15 @@ index e3ae003..f7ce1ca 100644
  	case "suggestions":
  		items, err := engine.suggestions(ctx, input.Query)
  		return map[string]any{"items": items}, err
+@@ -528,6 +539,11 @@ func (engine *nativeEngine) nativeCatalog(ctx context.Context, input nativeInput
+ 		var err error
+ 		if page == 1 {
+ 			entry, err = d.searchHongguoDramas(ctx, query)
++			// 搜索页不补 album（会多花 5~8 秒，用户要求保持原来的响应速度）。
++			// album 只在详情页查系列时补：input.Albums 由前端显式要求。
++			if err == nil && input.Albums {
++				d.enrichHongguoSearchAlbums(ctx, query, &entry)
++			}
+ 		} else if keyword, keywordErr := hongguoSearchKeyword(query); keywordErr != nil {
+ 			err = keywordErr
+ 		} else {

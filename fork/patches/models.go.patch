@@ -1,12 +1,16 @@
 diff --git a/native/core/models.go b/native/core/models.go
-index b543a56..cfcd7aa 100644
+index b543a56..31ec7fc 100644
 --- a/native/core/models.go
 +++ b/native/core/models.go
-@@ -50,6 +50,7 @@ type Drama struct {
+@@ -50,6 +50,11 @@ type Drama struct {
  	Views             string             `json:"views,omitempty"`
  	Heat              string             `json:"heat,omitempty"`
  	OnlineDate        string             `json:"onlineDate,omitempty"`
 +	Producer          string             `json:"producer,omitempty"`
++	// AlbumID 是红果「同一部剧不同季」的权威关联键（详情接口的 related_album_id，
++	// 搜索卡片的长按元数据里也有同一个值）。单部剧为空；同一系列各季共享。
++	// 季号不在这里：season_index 是内部序号（实测 1/3/5/7/9），不是第几季。
++	AlbumID           string             `json:"albumId,omitempty"`
  	Tags              []string           `json:"tags,omitempty"`
  	ReleaseStatus     string             `json:"releaseStatus,omitempty"`
  	SortMetadata      *sortMetadataState `json:"sortMetadata,omitempty"`

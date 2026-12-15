@@ -13,6 +13,9 @@ actor SeriesCache<Item: Sendable> {
     private let id: @Sendable (Item) -> String
     private let title: @Sendable (Item) -> String
     private let source: @Sendable (Item) -> String
+    /// 数据源的系列键（红果的 related_album_id）。有它就不必靠剧名猜：
+    /// 同一系列的剧名会漂移，只按剧名永远拼不成完整系列。
+    private let album: @Sendable (Item) -> String?
 
     private var groupsByID: [String: SeriesGroup<Item>] = [:]
     private var searchedKeys: Set<String> = []
@@ -22,12 +25,14 @@ actor SeriesCache<Item: Sendable> {
         search: @escaping Search,
         id: @escaping @Sendable (Item) -> String,
         title: @escaping @Sendable (Item) -> String,
-        source: @escaping @Sendable (Item) -> String
+        source: @escaping @Sendable (Item) -> String,
+        album: @escaping @Sendable (Item) -> String? = { _ in nil }
     ) {
         self.search = search
         self.id = id
         self.title = title
         self.source = source
+        self.album = album
     }
 
     /// 系列里每一部都记下本系列；部数相同、没排进系列的同名剧（group.alternates）也记，
@@ -43,9 +48,18 @@ actor SeriesCache<Item: Sendable> {
 
     func outcome(of item: Item) async -> SeriesOutcome<Item> {
         if let cached = groupsByID[id(item)] { return .found(cached) }
-        let base = SeriesTitle.parse(title(item))?.base ?? title(item)
+        let parsed = SeriesTitle.parse(title(item))
+        let base = parsed?.base ?? title(item)
         let itemSource = source(item)
-        let key = itemSource + "|" + SeriesTitle.normalize(base)
+        // 有 album 就用 album 当搜索键：同一系列的剧名会漂移
+        // （实测 S1 无后缀、S5 少了「我有四合院」），只按剧名会给同一系列建两个键、
+        // 各搜一次，而且两次结果还不一样，看到的季就少了。
+        let key: String
+        if let albumID = album(item), !albumID.isEmpty {
+            key = itemSource + "|album:" + albumID
+        } else {
+            key = itemSource + "|" + SeriesTitle.normalize(base)
+        }
         if let running = inFlight[key] {
             await running.value
             return settled(item, key: key)
@@ -74,7 +88,7 @@ actor SeriesCache<Item: Sendable> {
         if !items.contains(where: { id($0) == id(item) }) {
             items.append(item)
         }
-        for case .series(let group) in SeriesGrouping.group(items, title: title, source: source) {
+        for case .series(let group) in SeriesGrouping.group(items, title: title, source: source, album: album) {
             remember(group)
         }
     }

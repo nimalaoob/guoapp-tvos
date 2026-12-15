@@ -58,6 +58,9 @@ private struct SearchResultsView: View {
             .padding(.top, 24)
             .padding(.bottom, 56)
         }
+        // 把结果区声明成一个焦点分区：遥控器从系统键盘往下能整块进入结果网格。
+        // 只是声明目的地，不在用户输入时强行把焦点拽到海报上。
+        .focusSection()
     }
 
     @ViewBuilder
@@ -137,7 +140,7 @@ private struct SearchResultsView: View {
 
     /// 搜索结果：同一系列的各部合成一张卡片（「共 N 部」），其余单部剧原样显示。
     private var resultGrid: some View {
-        let entries = SeriesGrouping.group(model.results, title: \.title, source: \.source)
+        let entries = SeriesGrouping.group(model.results, title: \.title, source: \.source, album: \.albumId)
         return LazyVGrid(columns: TVTheme.posterColumns(), spacing: 32) {
             ForEach(Array(entries.enumerated()), id: \.offset) { _, entry in
                 switch entry {

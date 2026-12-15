@@ -223,21 +223,24 @@ actor CoreClient {
     /// session：搜索页传 "search"，让新的关键词取消旧的；系列查找等其它调用不传。
     func catalog(
         source: String, page: Int = 1, query: String = "", category: String = "", force: Bool = false,
-        session: String? = nil
+        albums: Bool = false, session: String? = nil
     ) async throws -> CatalogPage {
         // 只缓存浏览（query 为空），搜索结果不缓存，保证搜索实时。
         let cacheKey: String? = query.isEmpty ? "\(source)|\(page)|\(category)" : nil
         if !force, let key = cacheKey, let entry = catalogCache[key], isFresh(entry.timestamp) {
             return entry.value
         }
-        let data = try await call([
+        var request: [String: Any] = [
             "action": "catalog",
             "source": source,
             "page": page,
             "query": query,
             "category": category,
             "force": force,
-        ], session: session)
+        ]
+        // 查同系列各季时才要求核心补 album：搜索页不传，免得每次搜索多花几秒。
+        if albums { request["albums"] = true }
+        let data = try await call(request, session: session)
         let result = CatalogPage(dict: data)
         if let key = cacheKey {
             purgeExpiredCache()
