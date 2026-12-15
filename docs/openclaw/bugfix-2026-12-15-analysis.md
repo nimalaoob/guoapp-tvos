@@ -178,19 +178,25 @@ POST /novel/player/video_detail/v1/  {"series_id": "..."}
 
 ### 2.4 数据源的硬限制（必须说清楚，不能假装能做到）
 
-- **搜索接口不返回 `related_album_id`。** 只有 `video_detail` 才有。
-  联想记录字段只有：`category_list / celebrities / create_time / episode_cnt /
-  episode_right_text / hot_score_data / pay_type / series_cover / series_id /
-  series_intro / series_status / series_title / vid_list`。
+- **联想接口不返回 `related_album_id`。** 搜索结果实际走的是联想记录
+  （`fetchHongguoSearchNames`），字段只有：`category_list / celebrities / create_time /
+  episode_cnt / episode_right_text / hot_score_data / pay_type / series_cover / series_id /
+  series_intro / series_status / series_title / vid_list`。只有 `video_detail` 才有 album。
+- **但综合 tab 的第一页带 album。** `/reading/bookapi/search/tab/v/` 用 `tab_type=11`
+  （不是 29，29 返回空）时，卡片里能免费拿到 `book_id → album_id`，实测覆盖到
+  S1/S2/S3。代价是翻页极慢（4 页 8 秒仍只有 1/5），所以只取第一页。
 - **没有「按 album 列出全部季」的接口。** 实测
   `/novel/player/album_detail/v1/` 存在但参数不被接受（`101001`），
   `album_season / video_album_detail / multi_season` 全部 404；
   `video_detail` 响应里也**不含**兄弟季的 `series_id`
   （162 KB 响应里只有自己那一个）。
 - `season_index` **不是季号**（1/3/5/7/9），不能直接拿来做排序或显示。
+- `data.video_relate_book` 指向原著小说（如《空间四合院带我摆烂到底》），不是同季列表。
+- 长按元数据里有两类 album：`selection_head="同系列"`（真系列）与
+  `"同作品改编"`（同 IP 的漫改/真人版）。**只认「同系列」**，否则会把不同剧并到一起。
 
-**结论：一次请求拿全系列是不可能的。** 只能「逐季按名字搜 + 用 album id 校验」，
-这恰好也是数据源允许的最省做法。
+**结论：一次请求拿全系列是不可能的。** 必须「综合 tab 首页 + 逐部查详情」两级补齐，
+再用 album id 归组——这是数据源允许的最省做法。
 
 ### 2.5 根本原因
 
@@ -203,39 +209,42 @@ POST /novel/player/video_detail/v1/  {"series_id": "..."}
 同时「搜索只返回当前季」这一点也需要澄清：不是搜索漏了，是**判据错**。
 第 2/3/4 季能被找到并归组，恰恰证明数据源是返回它们的。
 
-### 2.6 拟修改方案（最小范围）
+### 2.6 实际修改方案（最小范围，已实现）
 
 分两层，都不动播放/解密/推荐/缓存/下载：
 
-**第一层（Swift，主改）：详情页用 `related_album_id` 校验收到的季。**
+**第一层（Go 覆盖层）：把 album 透出并就地补齐。**
 
-1. `Core/Logic` 新增纯逻辑：给定当前剧的 album id 与候选季列表，
-   只保留 album 相同（或 album 未知但剧名一致）的候选，再按季号排序。
-2. `SeriesCache` 的搜索回调改为「先按当前标题搜，再用解析出的 base 搜」，
-   合并去重后交给上面的校验器。
-3. 校验器区分三种结果，不允许伪造：
-   - `.found(group)`：album 一致的季 ≥ 2；
-   - `.single`：搜成功但确实只有一部；
-   - `.failed`：搜索失败（保留现有「没查到 · 重试」）。
-4. 当前季永远保留在 group 里（不允许因为 album 缺失把自己滤掉）。
+新增 `fork/core/provider_hongguo_album.go`（不动 `upstream/`）：
 
-**第二层（Go，仅在必要时）：把 `related_album_id` 透出到 Drama。**
+1. `hongguoAlbumID` / `hongguoSeriesAlbumFromCell`：从详情与 tab 卡片里取出 album，
+   并只接受 `selection_head == "同系列"` 的那一类。
+2. `enrichHongguoSearchAlbums`：先发一次综合 tab 首页请求（零成本补首页几条），
+   剩下的才逐个查详情（`hongguoAlbumLookupConc=4`、`hongguoAlbumLookupBudget=14s`、
+   `hongguoAlbumLookupMax=8`），结果写进 2048 条上限的 memo，避免重复请求。
+3. `Drama.AlbumID` 新增并透出到 `nativeDrama.albumId`；`Client.catalog(albums:)`
+   默认 `false`，**仅 `SeriesLookup` 传 `albums: true`**。搜索页不传，
+   保住原有响应速度（实测补齐一次 17.8 秒，绝不能放到搜索路径上）。
 
-`upstream/` 是 submodule，**不能直接改**（每次构建会被 `apply_fork_overlay.py`
-还原）。若 Swift 侧拿不到 album id，则在 `fork/patches/models.go.patch` 与
-`fork/patches/provider_hongguo.go.patch` 里加字段并赋值；这是 fork 覆盖层的
-正常用法，不动 submodule 本身。
+**第二层（Swift）：归组改用 album，剧名回退。**
 
-**取舍说明：** 先做第一层并实测「Swift 侧能否从现有 `detail` 响应拿到 album id」。
-`Drama` 模型目前没有该字段，`CoreClient.detail` 也只映射固定字段
-（见 `Models.swift` 的 `init(dict:)`）——所以**第二层大概率是必须的**，
-但仍按「最小改动 + 可回退」推进。
+1. `Drama.albumId: String?`（可选，旧缓存解码不受影响）。
+2. `SeriesGrouping.group(..., album:)`：有 album 就按 `source + "|album:" + id` 建组，
+   没 album 才走原来的剧名判据。`SeriesCache` 同步改用 album 做搜索键。
+3. 季号仍用 `SeriesTitle.parse`（已验证能解析「第N季」/「第N部」/中文数字）；
+   无后缀的当作第 1 季（沿用旧行为）；都解析不出就不猜。
+4. **移除 `SeasonPart` 字段**：`SeriesTitle.parse` 已能算季号，多一个字段只扩大改动面。
 
 **明确不做：**
 - 不把归组改成「剧名包含关键词就合并」（会误合并《聚宝盆》与「聚宝仙盆」）。
 - 不用 `season_index` 当季号。
-- 不在数据源没返回时补造季。
-- 不改 `SeriesShelf` 的 UI。
+- 不在数据源没返回时补造季（查不到 album 就按单部显示）。
+- 不改 `SeriesShelf` 的 UI，不重写搜索系统（因此没采用 `ximory-com` 的 `.searchable` 整套改法）。
+
+**实测结果（真实上游）**：从第五季进入（`query=空间囤货！末世求生`、`Albums=true`），
+album `7699702143464262680` 命中 5 部（part 5/2/3/4/1）；干扰项
+《四合院：空间囤货末世求生我囤满一院第一季》落在另一 album `7710496706596457497`，未误合并；
+《聚宝盆》album 为空，未被并入聚宝仙盆（`7619198149772446782`）。
 
 ### 2.7 可能影响的其他功能
 
@@ -252,21 +261,40 @@ POST /novel/player/video_detail/v1/  {"series_id": "..."}
 
 ### 3.1 纯逻辑测试（可在任何平台跑，不联网）
 
-`tvos/LogicTests/` 新增：
+**已落地（15 项）：**
 
-- 搜索输入：
-  - 连续输入 `aa` 只产生一次防抖搜索；
-  - 快速连续换关键词时，旧结果不得覆盖新关键词；
-  - 退出再进入，`query` / 结果状态可预期。
-- 跨季归组：
-  - 《聚宝盆》单部剧不并入「聚宝仙盆」；
-  - 空间囤货五季（用 2.3 的真实标题）按 album 归成 1–5 季且顺序正确；
-  - 从第 5 季进入也能拿到 1–4 季；
-  - album 缺失时退回剧名判据，且不会把不相干的季拉进来；
-  - 不同站源不合并；
-  - 数据源只返回部分季时，结果只含真实存在的季，不伪造。
+`tvos/LogicTests/AlbumGroupingTests.swift`（7 项，需 macOS，CI 里跑）：
+- 空间囤货五季（用真实标题）按 album 归成 1–5 季且顺序正确；
+- 从第 5 季进入也能拿到 1–4 季；
+- 《聚宝盆》单部剧不并入任何组；
+- 不同 album 不合并（含那个干扰项的 album）；
+- 不同站源不合并；
+- album 缺失时退回剧名判据；
+- 数据源只返回部分季时，结果只含真实存在的季，不伪造。
 
-这些测试**不依赖网络**，用真实抓到的标题做 fixture。
+`fork/core/provider_hongguo_album_test.go`（5 项，Linux 可跑，已全过）：
+- 详情 album 为数字/字符串两种形态；
+- 缺失与脏值返回空；
+- `同系列` 与 `同作品改编` 必须区分；
+- `hongguoAlbumKey` 的空值与跨站源；
+- 季号检测（含中文数字与无后缀）。
+
+**未完成（已知缺口）：**
+
+搜索输入的「连续输入 aa」「删中间字符」「移动光标后继续输入」这几项**没有单测**，
+原因说清楚：它们全是 UIKit 系统键盘的第一响应者行为，在无头 Linux 与 macOS 单测里都跑不出来，
+只能在真实 Apple TV 上用 Siri Remote 验证。因此没有假装它已被覆盖。
+
+但 Bug 1 的**根因**守住了：
+
+`tvos/LogicTests/SearchFocusRegressionTests.swift`（3 项）：
+- `updateUIViewController` 的函数体（**先剥掉注释**）里不得再出现 `rootView` 赋值；
+  一旦有人把旧写法放回去，测试立即失败；
+- 结果视图仍必须在 `makeUIViewController` 里建一次（否则永远没内容）；
+- 焦点恢复必须带 `!searchBar.isFirstResponder` 守卫（否则会打断组字）。
+
+这三项用一个独立脚本实际验证过能抓 bug：把 `resultsController?.rootView = results()`
+放回去 → 判定为「有 rootView」；恢复后 → 判定为「无」。
 
 ### 3.2 真实站源验证（本地跑 Go 探针）
 
@@ -286,8 +314,8 @@ POST /novel/player/video_detail/v1/  {"series_id": "..."}
 
 | 风险 | 处理 |
 |---|---|
-| 破坏《聚宝盆》正常显示 | 它是单部剧（无 album / 无多季），album 校验会明确判为 `.single`；有专门回归测试 |
+| 破坏《聚宝盆》正常显示 | 它是单部剧（album 为空），归组时不会被拉进任何组；有专门回归测试 |
 | 误合并「聚宝盆」与「聚宝仙盆」 | 两者 album 不同；有真数据对照测试 |
 | 改到 submodule | 只通过 `fork/patches` 与 `fork/core` 覆盖层 |
-| 拖慢详情页 | album 校验只用已有搜索结果，不新增网络请求；必要时只对 `.multi_season` 的剧启用 |
-| 伪造缺失季 | 新增三态结果，区分「数据源没返回」与「匹配失败」 |
+| 拖慢详情页 | album 补齐只在 `SeriesLookup` 传 `albums:true` 时发生，且先用 tab 首页零成本补；实测一次 17.8 秒，**搜索页不触发** |
+| 伪造缺失季 | 查不到 album 就退回剧名判据，再不行按单部显示；不补造季号 |
