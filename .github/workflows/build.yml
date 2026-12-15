@@ -8,6 +8,20 @@ name: Build tvOS packages
 
 on:
   workflow_dispatch:
+    inputs:
+      editions:
+        description: '要构建的版本'
+        type: choice
+        default: both
+        options:
+          - both
+          - hongguojian
+          - zhenguojian
+      reuse_run_id:
+        description: '（可选）从该运行补取未构建版本的产物，用于分两次构建后一次性发布'
+        type: string
+        required: false
+        default: ''
 
 permissions:
   # 顶层必须给 write：只在 release job 单独声明 write 时，本仓签发的令牌仍是只读，
@@ -29,6 +43,8 @@ jobs:
     outputs:
       version: ${{ steps.version.outputs.version }}
       tag: ${{ steps.version.outputs.tag }}
+      matrix: ${{ steps.matrix.outputs.matrix }}
+      test_edition: ${{ steps.matrix.outputs.test_edition }}
     steps:
       - uses: actions/checkout@v7
       - id: version
@@ -52,6 +68,20 @@ jobs:
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
+      - id: matrix
+        env:
+          EDITIONS: ${{ inputs.editions || 'both' }}
+        run: |
+          set -euo pipefail
+          case "$EDITIONS" in
+            both) json='[{"edition":"hongguojian","arguments":""},{"edition":"zhenguojian","arguments":"--all-sources"}]' ;;
+            hongguojian) json='[{"edition":"hongguojian","arguments":""}]' ;;
+            zhenguojian) json='[{"edition":"zhenguojian","arguments":"--all-sources"}]' ;;
+            *) echo "未知的 editions：$EDITIONS" >&2; exit 1 ;;
+          esac
+          echo "matrix=$json" >> "$GITHUB_OUTPUT"
+          echo "test_edition=$(echo "$json" | python3 -c 'import json,sys; print(json.load(sys.stdin)[0]["edition"])')" >> "$GITHUB_OUTPUT"
+          echo "构建矩阵：$json"
 
   checks:
     runs-on: ubuntu-latest
@@ -79,12 +109,7 @@ jobs:
     timeout-minutes: 60
     strategy:
       fail-fast: false
-      matrix:
-        include:
-          - edition: hongguojian
-            arguments: ''
-          - edition: zhenguojian
-            arguments: '--all-sources'
+      matrix: ${{ fromJSON(needs.prepare.outputs.matrix) }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -108,8 +133,9 @@ jobs:
           go version
       - name: Run Swift logic tests
         # 只在 macOS runner 上跑：Core/Logic 只依赖 Foundation，`swift test --package-path tvos`
-        # 能直接验证系列归组等纯逻辑。两个版本跑的是同一套逻辑，只跑一遍。
-        if: matrix.edition == 'hongguojian'
+        # 能直接验证系列归组等纯逻辑。两个版本跑的是同一套逻辑，只跑一遍
+        # （矩阵里第一个版本负责跑，单独构建时也一定跑得到）。
+        if: matrix.edition == needs.prepare.outputs.test_edition
         run: swift test --package-path tvos
       - name: Build unsigned tvOS packages
         run: python scripts/build_tvos.py ${{ matrix.arguments }}
@@ -132,6 +158,34 @@ jobs:
         with:
           path: release
           merge-multiple: true
+      - name: 补齐本次未构建的版本
+        # 分两次构建时（先跑一个版本、再跑另一个），本次运行只有一个 IPA。
+        # 用 reuse_run_id 指向先前那次运行，把另一个版本补进来，保证一次发布里两个包齐全。
+        if: inputs.reuse_run_id != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REUSE_RUN: ${{ inputs.reuse_run_id }}
+        run: |
+          set -euo pipefail
+          for edition in hongguojian zhenguojian; do
+            if ls release/${edition}-*.ipa >/dev/null 2>&1; then
+              continue
+            fi
+            echo "从运行 $REUSE_RUN 补取 ${edition}"
+            gh run download "$REUSE_RUN" -n "${edition}-tvos-unsigned" -D release || true
+          done
+          ls -l release/
+      - name: 校验两个版本都在
+        run: |
+          set -euo pipefail
+          missing=''
+          for edition in hongguojian zhenguojian; do
+            ls release/${edition}-*.ipa >/dev/null 2>&1 || missing="$missing $edition"
+          done
+          if [ -n "$missing" ]; then
+            echo "缺少这些版本的 IPA，拒绝发布不完整的 Release：$missing" >&2
+            exit 1
+          fi
       - name: 发布 Release
         env:
           GH_TOKEN: ${{ github.token }}
