@@ -9,10 +9,13 @@ name: Sync upstream core
 # 若 submodule 尚未落地，本工作流会失败。
 
 on:
-  schedule:
-    # 每隔天 03:17 UTC（北京时间 11:17）检查一次上游（按当月奇数日触发；月底 31 日→次月 1 日会连着两天，无碍）。
-    - cron: '17 3 */2 * *'
-  workflow_dispatch:  # 手动触发，便于立即测试
+  # 2026-12-15 OpenClaw 接管时暂停定时触发：upstream 子模块落后上游 334 个提交，
+  # fork/patches 在最新上游上打不上（app_categories.go.patch 实测失败），
+  # 定时同步会在 main 上留下构建不出来的版本并自动发版。
+  # 待补丁重排、构建验证通过后再恢复：
+  # schedule:
+  #   - cron: '17 3 */2 * *'
+  workflow_dispatch:  # 手动触发，便于立即测试（恢复前请先人工确认 overlay 能打上）
 
 permissions:
   contents: write  # 提交并推送 submodule 指针更新
