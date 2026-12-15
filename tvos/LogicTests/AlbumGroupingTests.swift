@@ -108,18 +108,58 @@ struct AlbumGroupingTests {
         #expect(series.partNumbers == [1, 2])
     }
 
-    // 只有部分季带 album 时：带 album 的成系列，没带的不能硬塞进去。
-    @Test func partialAlbumsDoNotFakeSeasons() {
+    // 同一 base、缺 album 的季会并回已有 album 组（见 missingAlbumSeasonsRejoinByBase），
+    // 但**不同 base** 的剧即使都缺 album，也绝不能因为名字像就被并进去。
+    @Test func differentBaseNeverJoinsAlbumGroup() {
         let items = [
-            Item(title: "某剧第一季", album: "42"),
             Item(title: "某剧第二季", album: "42"),
-            Item(title: "某剧第三季"),
+            Item(title: "某剧第三季", album: "42"),
+            Item(title: "某剧外传第四季"),
         ]
         let entries = group(items)
         var seriesParts: [Int] = []
+        var singles = 0
         for entry in entries {
             if case .series(let series) = entry { seriesParts = series.partNumbers }
+            if case .single = entry { singles += 1 }
         }
-        #expect(seriesParts == [1, 2], "第三季没 album 时不应被塞进带 album 的系列")
+        #expect(seriesParts == [2, 3], "外传是不同 base，不能并进本系列")
+        #expect(singles == 1)
+    }
+
+    // album 补齐有预算（最多 8 部），同一系列里没查到的那几季**必须**并回已有 album 组，
+    // 否则会被拆成两个组，从缺 album 的那一季进去反而看不到其它季——比修之前更差。
+    // 真实数据：《聚宝仙盆》18 条里有 5 季拿不到 album。
+    @Test func missingAlbumSeasonsRejoinByBase() {
+        let items = [
+            Item(title: "聚宝仙盆之杂灵根才是真BOSS", album: "7619198149772446782"),
+            Item(title: "聚宝仙盆之杂灵根才是真BOSS第二季", album: "7619198149772446782"),
+            Item(title: "聚宝仙盆之杂灵根才是真BOSS第三季", album: "7619198149772446782"),
+            Item(title: "聚宝仙盆之杂灵根才是真BOSS第五季", album: "7619198149772446782"),
+            // 以下四季没拿到 album（预算耗尽），剧名 base 与上面一致。
+            Item(title: "聚宝仙盆之杂灵根才是真BOSS第八季"),
+            Item(title: "聚宝仙盆之杂灵根才是真BOSS第十季"),
+            Item(title: "聚宝仙盆之杂灵根才是真BOSS第十二季"),
+            Item(title: "聚宝仙盆灵界篇第一季", album: "7652284790778891326"),
+        ]
+        let entries = group(items)
+        var found: [Int] = []
+        var singles = 0
+        for entry in entries {
+            if case .series(let series) = entry { found = series.partNumbers }
+            if case .single = entry { singles += 1 }
+        }
+        #expect(found == [1, 2, 3, 5, 8, 10, 12], "缺 album 的季应并回同一系列")
+        // 灵界篇是另一个 album，不能被拉进来。
+        #expect(singles == 1)
+    }
+
+    // 上面那条「并回」必须同时受站源限制：不同站源的剧即使 base 一样也不能并。
+    @Test func rejoinStillRespectsSource() {
+        let items = [
+            Item(title: "霸总第二季", source: "hongguo", album: "1"),
+            Item(title: "霸总第三季", source: "hema"),
+        ]
+        #expect(group(items).count == 2)
     }
 }

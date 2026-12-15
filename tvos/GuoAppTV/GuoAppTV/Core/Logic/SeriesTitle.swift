@@ -169,6 +169,10 @@ enum SeriesGrouping {
         var groups: [String: PendingSeries] = [:]
         // 0. 有 album 的剧：按 album 建组（这才是真正的系列键）。
         var albumKeys: [Int: String] = [:]
+        // 剧名规范化 → album 组键。用途见步骤 1/2：补齐 album 有预算（最多 8 部），
+        // 同一系列里没查到的那几季不能因此被拆到另一组——实测《聚宝仙盆》18 条里
+        // 有 5 季拿不到 album，拆开后从第八季进去反而看不到第二/三/五季，比修之前更差。
+        var albumBaseIndex: [String: String] = [:]
         for (index, item) in items.enumerated() {
             guard let id = album(item)?.trimmingCharacters(in: .whitespacesAndNewlines), !id.isEmpty else { continue }
             let key = source(item) + "|album:" + id
@@ -185,10 +189,19 @@ enum SeriesGrouping {
             let part = parsed?.part ?? 1
             groups[key]?.members.append((part, index, parsed == nil))
             albumKeys[index] = key
+            // 记下本组的剧名 base（同一组里各季 base 可能漂移，全都登记）。
+            // 键必须带站源：不同站源同名剧绝不能互相并入。
+            let baseKey = source(item) + "|" + SeriesTitle.normalize(parsed?.base ?? title(item))
+            if albumBaseIndex[baseKey] == nil { albumBaseIndex[baseKey] = key }
         }
         // 1. 带「第 N 部 / 季」后缀的标题建组（没有 album 的才走这里）。
+        //    剧名 base 能对上已有 album 组的，直接并进去（同站源、不同季号）。
         for (index, item) in items.enumerated() where albumKeys[index] == nil {
             guard let parsed = SeriesTitle.parse(title(item)) else { continue }
+            if let albumKey = albumBaseIndex[source(item) + "|" + SeriesTitle.normalize(parsed.base)] {
+                groups[albumKey]?.members.append((parsed.part, index, false))
+                continue
+            }
             let key = source(item) + "|" + parsed.key
             groups[key, default: PendingSeries(base: parsed.base, unit: parsed.unit, members: [])]
                 .members.append((parsed.part, index, false))
@@ -197,6 +210,11 @@ enum SeriesGrouping {
         for (index, item) in items.enumerated()
         where albumKeys[index] == nil && SeriesTitle.parse(title(item)) == nil {
             let normalized = SeriesTitle.normalize(title(item))
+            // 先看是不是已有 album 组里的第 1 季（同上：不能因没查到 album 就丢季）。
+            if let albumKey = albumBaseIndex[source(item) + "|" + normalized] {
+                groups[albumKey]?.members.append((1, index, true))
+                continue
+            }
             for unit in ["部", "季"] {
                 let key = source(item) + "|" + normalized + ":" + unit
                 if groups[key] != nil {
