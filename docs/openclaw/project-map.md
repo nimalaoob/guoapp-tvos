@@ -29,8 +29,8 @@ Apple TV（tvOS 16+）原生应用：**SwiftUI 界面 + Go 核心 + MPVKit(libmp
 | `tvos/GuoAppTV/GuoAppTV.xcodeproj` | Xcode 工程（唯一的 `MARKETING_VERSION` 兜底值） | 高：工程文件手改容易坏，版本号优先改 `VERSION` |
 | `tvos/GuoAppTV/GuoAppTV/Info.plist` | 显示名/版本都走构建设置变量 | 中 |
 | `upstream/` | 上游 submodule | **禁改**：`apply_fork_overlay.py` 每次构建都会还原 |
-| `fork/core/*.go` | 本仓新增的核心文件（红果多车道、播放救援等，21 个） | 高：属于取流/解密链路 |
-| `fork/bridge/*.go` | 新增 FFI 入口（`DuanjuReviveStream`） | 中 |
+| `fork/core/*.go` | 本仓新增的核心文件（红果多车道、播放救援等，20 个） | 高：属于取流/解密链路 |
+| `fork/bridge/*.go` | 新增 FFI 入口（`DuanjuReviveStream`，1 个） | 中 |
 | `fork/patches/*.patch` | 对上游既有文件的补丁（14 个） | 高：上游改同处即打不上，构建直接失败 |
 | `scripts/build_tvos.py` | 构建总入口：合 overlay → 编 Go archive → xcframework → xcodebuild → 打 IPA | 高 |
 | `scripts/apply_fork_overlay.py` | 幂等合入 overlay（先还原、再拷贝、再打补丁） | 中 |
@@ -120,18 +120,19 @@ python3 scripts/build_tvos.py --all-sources  # 真果鉴
 
 ## 6. 已知风险与待办
 
-1. **fork 上 Actions 未注册**：仓库里有 `build.yml`/`sync-upstream.yml`，但
-   `GET /repos/nimalaoob/guoapp-tvos/actions/workflows` 返回 `total_count: 0`，`workflow_dispatch` 403。
-   同上游的其它 fork（ZhelinCheng、Pupildan）都是正常的 2~3 个，说明是「fork 首次需人工确认启用」
-   这一道闸，不是账号级关闭。需要仓库 owner 在网页上点一次确认。
+1. **fork 上 Actions 未注册**（已在 2026-12-15 解决）：clone 后 `GET /repos/.../actions/workflows`
+   返回 `total_count: 0`，`workflow_dispatch` 403。**向 main 推一次提交后自动注册**，
+   现在两个工作流都是 `active`。同上游的其它 fork（ZhelinCheng、Pupildan）本来就正常，
+   说明这是 fork 的首次确认闸，不是账号级关闭。
 2. **token 权限差一格**：当前 token 的 Actions 是 **Read-only**，即使工作流注册好，也**不能**
    `workflow_dispatch`（也读不到 `/actions/permissions`）。需要补 **Actions: Read and write**。
    `Workflows: Read and write` 已验证可用（能推送改过的 `build.yml`）。
 3. **overlay 落后上游**：`fa7d948`（2026-12-08）→ 上游 `86241ca`，落后 334 个提交；
    实测在 `86241ca` 上 `app_categories.go.patch` 打不上。**升 submodule 前必须先重排补丁**，
    否则构建必失败。
-4. **`sync-upstream.yml` 会自动改代码并直推 main**：在补丁重排好之前应保持禁用（上游那个仓
-   就是 `disabled_manually`）。
+4. **`sync-upstream.yml` 会自动改代码并直推 main**：2026-12-15 已把 `schedule` 注释掉（只留手动触发），
+   因为上游领先 334 个提交且补丁打不上，启用定时会在 main 上连续产出坏版本并自动发版。
+   **补丁重排 + 构建通过前不要恢复**。
 5. **`swift test` 不在 CI 里**：`tvos/LogicTests` 的 32 个纯逻辑测试目前没有任何自动执行入口。
 6. **版本三处漂移**：`VERSION=2.66` vs `pbxproj=2.55`。
 7. **release 用 `gh release create`，tag 由 gh 自动建**；若要改「push 即构建」，必须把
